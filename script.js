@@ -2,19 +2,22 @@ const proyectoresList = [];
 let isLightMode = false;
 
 // ==========================================
-// 0. MEDIDAS DEL RECINTO (según plano recinto.jpg)
+// 0. MEDIDAS DEL RECINTO (rectangular)
 // ==========================================
-const W = 7.23;              // Pared inferior
-const D = 7.12;              // Pared izquierda
-const RETRANQUEO = 0.65;     // Escalón de la esquina superior derecha
-const UP = W - RETRANQUEO;   // Ancho de la parte superior (6.58 m)
-const PUERTA = 2.0;          // Ancho de la puerta
-const LADO_DER = D - PUERTA; // Pared derecha (5.12 m)
-const ALTO_PUERTA = 2.05;    // Alto de la puerta
-const ALTO_PARED = 2.6;      // Altura libre del recinto (2,60 m)
+const W = 5.80;              // Ancho (paredes superior e inferior)
+const D = 4.65;              // Largo (paredes izquierda y derecha)
+const ALTO_PARED = 2.60;     // Altura libre del recinto
+const PUERTA = 2.0;          // Ancho de la abertura (pared derecha, desde la esquina superior)
+const ALTO_PUERTA = 2.05;    // Alto de la abertura
 
 // Convierte coordenadas del plano (x, y) a coordenadas 3D centradas en el origen
 const P = (x, y, alto = 0) => new THREE.Vector3(x - W / 2, alto, y - D / 2);
+
+// Parlantes: distancias a las paredes (m) y altura del centro acústico
+const SPK1 = { izq: 0.65, sup: 0.85, h: 1.80 };
+const SPK2 = { der: 0.95, inf: 0.60, h: 2.05 };
+const SPK1_PLANO = { x: SPK1.izq,     y: SPK1.sup };
+const SPK2_PLANO = { x: W - SPK2.der, y: D - SPK2.inf };
 
 // 1. Escena, Cámara y Renderizador
 const scene = new THREE.Scene();
@@ -22,7 +25,7 @@ scene.background = new THREE.Color(0x030106);
 scene.fog = new THREE.FogExp2(0x030106, 0.025);
 
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
-camera.position.set(0, 3.2, 8.5);
+camera.position.set(0, 3.0, 7.5);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -67,9 +70,7 @@ scene.add(fillLight);
 // 3. Geometría del Recinto según Plano
 const roomShape = new THREE.Shape();
 roomShape.moveTo(0, 0);
-roomShape.lineTo(UP, 0);
-roomShape.lineTo(UP, PUERTA);
-roomShape.lineTo(W, PUERTA);
+roomShape.lineTo(W, 0);
 roomShape.lineTo(W, D);
 roomShape.lineTo(0, D);
 roomShape.closePath();
@@ -104,7 +105,7 @@ const paredMatAlta = new THREE.MeshBasicMaterial({
 });
 const paredMatBase = new THREE.MeshStandardMaterial({ color: 0xdddddd, emissive: 0x333333, roughness: 0.6 });
 
-function crearPared(a, b) {
+function crearPared(a, b, conBase = true) {
   const group = new THREE.Group();
   const pa = P(a[0], a[1]);
   const pb = P(b[0], b[1]);
@@ -112,10 +113,12 @@ function crearPared(a, b) {
   const mid = new THREE.Vector3().addVectors(pa, pb).multiplyScalar(0.5);
   const ang = -Math.atan2(pb.z - pa.z, pb.x - pa.x);
 
-  const base = new THREE.Mesh(new THREE.BoxGeometry(largo, 0.15, 0.12), paredMatBase);
-  base.position.set(mid.x, 0.075, mid.z);
-  base.rotation.y = ang;
-  group.add(base);
+  if (conBase) {
+    const base = new THREE.Mesh(new THREE.BoxGeometry(largo, 0.15, 0.12), paredMatBase);
+    base.position.set(mid.x, 0.075, mid.z);
+    base.rotation.y = ang;
+    group.add(base);
+  }
 
   const alta = new THREE.Mesh(new THREE.PlaneGeometry(largo, ALTO_PARED), paredMatAlta);
   alta.position.set(mid.x, ALTO_PARED / 2, mid.z);
@@ -125,44 +128,57 @@ function crearPared(a, b) {
   return group;
 }
 
-scene.add(crearPared([0, 0], [UP, 0]));          // superior
-scene.add(crearPared([0, 0], [0, D]));            // izquierda (7.12 m)
-scene.add(crearPared([0, D], [W, D]));            // inferior
-scene.add(crearPared([W, D], [W, PUERTA]));       // derecha (5.12 m)
-scene.add(crearPared([W, PUERTA], [UP, PUERTA])); // retranqueo (0.65 m)
+scene.add(crearPared([0, 0], [W, 0]));              // superior (5,80 m)
+scene.add(crearPared([0, 0], [0, D]));              // izquierda (4,65 m)
+scene.add(crearPared([0, D], [W, D]));              // inferior (5,80 m)
+scene.add(crearPared([W, D], [W, PUERTA]));         // derecha (tramo macizo)
+scene.add(crearPared([W, PUERTA], [W, 0], false));  // derecha (tramo de la abertura, sin zócalo)
 
-// Marca de la puerta
-const puertaGroup = new THREE.Group();
+// Marca de la abertura (piso y marco)
 const puertaLineMat = new THREE.LineBasicMaterial({ color: 0xff9900 });
-const abertura = new THREE.BufferGeometry().setFromPoints([P(UP, 0, 0.02), P(UP, PUERTA, 0.02)]);
-puertaGroup.add(new THREE.Line(abertura, puertaLineMat));
+scene.add(new THREE.Line(
+  new THREE.BufferGeometry().setFromPoints([P(W, 0, 0.02), P(W, PUERTA, 0.02)]),
+  puertaLineMat
+));
+scene.add(new THREE.Line(
+  new THREE.BufferGeometry().setFromPoints([
+    P(W, 0, 0.02), P(W, 0, ALTO_PUERTA), P(W, PUERTA, ALTO_PUERTA), P(W, PUERTA, 0.02)
+  ]),
+  puertaLineMat
+));
 
-const arcoPts = [];
-const radioPuerta = PUERTA / 2;
-for (let i = 0; i <= 24; i++) {
-  const a = (Math.PI / 2) + (i / 24) * Math.PI;
-  arcoPts.push(P(UP + Math.cos(a) * radioPuerta, radioPuerta + Math.sin(a) * radioPuerta, 0.02));
+// CORTINA DE TERCIOPELO LIGERO (338 g/m²) que cubre la abertura
+const ANCHO_CORTINA = PUERTA + 0.15;   // 0,15 m de solape sobre la pared
+const ALTO_CORTINA = ALTO_PARED - 0.02;
+
+const cortinaGeo = new THREE.PlaneGeometry(ANCHO_CORTINA, ALTO_CORTINA, 96, 1);
+const cortinaPos = cortinaGeo.attributes.position;
+for (let i = 0; i < cortinaPos.count; i++) {
+  const px = cortinaPos.getX(i);
+  cortinaPos.setZ(i, Math.sin(px * 14) * 0.05 + Math.sin(px * 5.5) * 0.025); // pliegues
 }
-const arcoGeo = new THREE.BufferGeometry().setFromPoints(arcoPts);
-const arcoDashMat = new THREE.LineDashedMaterial({ color: 0xff9900, dashSize: 0.08, gapSize: 0.06 });
-const arcoLine = new THREE.Line(arcoGeo, arcoDashMat);
-arcoLine.computeLineDistances();
-puertaGroup.add(arcoLine);
-scene.add(puertaGroup);
+cortinaGeo.computeVertexNormals();
 
-// Dintel y marco de puerta
-const dintel = new THREE.Mesh(
-  new THREE.PlaneGeometry(PUERTA, ALTO_PARED - ALTO_PUERTA),
-  paredMatAlta
-);
-dintel.position.copy(P(UP, PUERTA / 2, ALTO_PUERTA + (ALTO_PARED - ALTO_PUERTA) / 2));
-dintel.rotation.y = Math.PI / 2;
-scene.add(dintel);
+const materialTerciopelo = new THREE.MeshStandardMaterial({
+  color: 0x4a0d24,
+  emissive: 0x16030c,
+  roughness: 1.0,
+  metalness: 0.0,
+  side: THREE.DoubleSide
+});
 
-const marcoPuerta = new THREE.BufferGeometry().setFromPoints([
-  P(UP, 0, 0.02), P(UP, 0, ALTO_PUERTA), P(UP, PUERTA, ALTO_PUERTA), P(UP, PUERTA, 0.02)
-]);
-scene.add(new THREE.Line(marcoPuerta, puertaLineMat));
+const cortina = new THREE.Mesh(cortinaGeo, materialTerciopelo);
+cortina.position.copy(P(W - 0.10, ANCHO_CORTINA / 2, ALTO_CORTINA / 2 + 0.02));
+cortina.rotation.y = Math.PI / 2;
+cortina.castShadow = true;
+scene.add(cortina);
+
+// Riel de la cortina
+const rielGeo = new THREE.CylinderGeometry(0.012, 0.012, ANCHO_CORTINA, 8);
+rielGeo.rotateX(Math.PI / 2);
+const riel = new THREE.Mesh(rielGeo, new THREE.MeshStandardMaterial({ color: 0xaaaaaa, roughness: 0.4 }));
+riel.position.copy(P(W - 0.10, ANCHO_CORTINA / 2, ALTO_PARED - 0.03));
+scene.add(riel);
 
 // TEXTURA Y MATERIAL DE TUL
 function generarTexturaTul() {
@@ -270,10 +286,10 @@ const SEP_PANELES = 0.65;
 const INICIO_Z = (D - 3 * SEP_PANELES) / 2;
 
 const configPaneles = [
-  { xPlano: 3.15, zOffset: 0,             fase: 0.0, rot:  0.22 },
-  { xPlano: 3.95, zOffset: SEP_PANELES,    fase: 1.5, rot: -0.25 },
-  { xPlano: 3.25, zOffset: SEP_PANELES * 2, fase: 3.1, rot:  0.28 },
-  { xPlano: 3.90, zOffset: SEP_PANELES * 3, fase: 4.6, rot: -0.20 }
+  { xPlano: W / 2 - 0.45, zOffset: 0,             fase: 0.0, rot:  0.22 },
+  { xPlano: W / 2 + 0.35, zOffset: SEP_PANELES,    fase: 1.5, rot: -0.25 },
+  { xPlano: W / 2 - 0.35, zOffset: SEP_PANELES * 2, fase: 3.1, rot:  0.28 },
+  { xPlano: W / 2 + 0.30, zOffset: SEP_PANELES * 3, fase: 4.6, rot: -0.20 }
 ];
 
 configPaneles.forEach((cfg) => {
@@ -284,7 +300,7 @@ configPaneles.forEach((cfg) => {
 // ==========================================
 // PARLANTES SOBRE TRÍPODE
 // ==========================================
-function crearParlanteTripode(posPlanoX, posPlanoY, targetX, targetZ) {
+function crearParlanteTripode(posPlanoX, posPlanoY, targetX, targetZ, alturaCentro) {
   const group = new THREE.Group();
   const pos3D = P(posPlanoX, posPlanoY, 0);
 
@@ -377,7 +393,7 @@ function crearParlanteTripode(posPlanoX, posPlanoY, targetX, targetZ) {
   }
 
   const speakerGroup = new THREE.Group();
-  const alturaParlante = 1.75;
+  const alturaParlante = alturaCentro; // centro acústico
 
   const soporteCaja = new THREE.Mesh(
     new THREE.BoxGeometry(0.08, 0.14, 0.08),
@@ -424,8 +440,8 @@ function crearParlanteTripode(posPlanoX, posPlanoY, targetX, targetZ) {
   return group;
 }
 
-scene.add(crearParlanteTripode(W / 2, D - 0.70, 0, 0));
-scene.add(crearParlanteTripode(UP / 2, 0.70, 0, 0));
+scene.add(crearParlanteTripode(SPK1_PLANO.x, SPK1_PLANO.y, 0, 0, SPK1.h));
+scene.add(crearParlanteTripode(SPK2_PLANO.x, SPK2_PLANO.y, 0, 0, SPK2.h));
 
 // ==========================================
 // MESA DE CONTROL ACÚSTICA Y LAPTOP
@@ -531,7 +547,7 @@ function crearMesaControl(posPlanoX, posPlanoY, rotY = 0) {
 }
 
 const POS_MESA_X = 0.85;
-const POS_MESA_Y = 5.40;
+const POS_MESA_Y = D - 0.90;   // a 0,90 m de la pared inferior (provisorio)
 scene.add(crearMesaControl(POS_MESA_X, POS_MESA_Y, -Math.PI / 2));
 
 // ==========================================
@@ -600,8 +616,8 @@ function crearProyectorEstructural(x, y, z, targetX, targetY, targetZ, colorHex)
   return projGroup;
 }
 
-scene.add(crearProyectorEstructural(-1.0, 2.4, -3.2, 0.0, 1.3, 0.8, 0xff7700));
-scene.add(crearProyectorEstructural( 1.0, 2.4,  3.2, 0.0, 1.3, -0.8, 0xaa00ff));
+scene.add(crearProyectorEstructural(-0.9, 2.4, -1.8, 0.0, 1.3, 0.6, 0xff7700));
+scene.add(crearProyectorEstructural( 0.9, 2.4,  1.8, 0.0, 1.3, -0.6, 0xaa00ff));
 
 // ==========================================
 // SISTEMA DE COTAS Y MEDIDAS VISUALES
@@ -653,10 +669,23 @@ const hc = 0.02;
 
 cotasGroup.add(crearLineaCota(P(0, D + OFF, hc), P(W, D + OFF, hc), `Inferior: ${f(W)} m`));
 cotasGroup.add(crearLineaCota(P(-OFF, 0, hc), P(-OFF, D, hc), `Izquierda: ${f(D)} m`));
-cotasGroup.add(crearLineaCota(P(0, -OFF, hc), P(UP, -OFF, hc), `Superior: ${f(UP)} m`));
-cotasGroup.add(crearLineaCota(P(W + OFF, PUERTA, hc), P(W + OFF, D, hc), `Derecha: ${f(LADO_DER)} m`));
-cotasGroup.add(crearLineaCota(P(UP, PUERTA + OFF, hc), P(W, PUERTA + OFF, hc), `Recorte: ${f(RETRANQUEO)} m`));
-cotasGroup.add(crearLineaCota(P(UP + OFF, 0, hc), P(UP + OFF, PUERTA, hc), `Puerta: ${f(PUERTA)} m`));
+cotasGroup.add(crearLineaCota(P(0, -OFF, hc), P(W, -OFF, hc), `Superior: ${f(W)} m`));
+cotasGroup.add(crearLineaCota(P(W + OFF, 0, hc), P(W + OFF, D, hc), `Derecha: ${f(D)} m`));
+cotasGroup.add(crearLineaCota(P(W + 2 * OFF, 0, hc), P(W + 2 * OFF, PUERTA, hc), `Abertura: ${f(PUERTA)} m`));
+cotasGroup.add(crearLineaCota(P(W - 0.25, 0, 1.2), P(W - 0.25, PUERTA, 1.2), "Cortina 338 g/m²"));
+
+// Parlantes: distancias a paredes, alturas y separación
+cotasGroup.add(crearLineaCota(P(0, SPK1_PLANO.y, SPK1.h), P(SPK1_PLANO.x, SPK1_PLANO.y, SPK1.h), `P1 a izq.: ${f(SPK1.izq)} m`));
+cotasGroup.add(crearLineaCota(P(SPK1_PLANO.x, 0, SPK1.h), P(SPK1_PLANO.x, SPK1_PLANO.y, SPK1.h), `P1 a sup.: ${f(SPK1.sup)} m`));
+cotasGroup.add(crearLineaCota(P(W, SPK2_PLANO.y, SPK2.h), P(SPK2_PLANO.x, SPK2_PLANO.y, SPK2.h), `P2 a der.: ${f(SPK2.der)} m`));
+cotasGroup.add(crearLineaCota(P(SPK2_PLANO.x, D, SPK2.h), P(SPK2_PLANO.x, SPK2_PLANO.y, SPK2.h), `P2 a inf.: ${f(SPK2.inf)} m`));
+cotasGroup.add(crearLineaCota(P(SPK1_PLANO.x, SPK1_PLANO.y, 0), P(SPK1_PLANO.x, SPK1_PLANO.y, SPK1.h), `P1 alto: ${f(SPK1.h)} m`));
+cotasGroup.add(crearLineaCota(P(SPK2_PLANO.x, SPK2_PLANO.y, 0), P(SPK2_PLANO.x, SPK2_PLANO.y, SPK2.h), `P2 alto: ${f(SPK2.h)} m`));
+{
+  const pA = P(SPK1_PLANO.x, SPK1_PLANO.y, SPK1.h);
+  const pB = P(SPK2_PLANO.x, SPK2_PLANO.y, SPK2.h);
+  cotasGroup.add(crearLineaCota(pA, pB, `Sep. P1-P2: ${f(pA.distanceTo(pB))} m`));
+}
 cotasGroup.add(crearLineaCota(
   P(POS_MESA_X - 0.25, POS_MESA_Y - 0.45, 0.78),
   P(POS_MESA_X - 0.25, POS_MESA_Y + 0.45, 0.78),
